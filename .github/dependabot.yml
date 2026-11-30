@@ -1,6 +1,7 @@
+version: 2
 updates:
-   package-ecosystem: "npm"
+  - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
-        target-branch: "dev"
+    target-branch: "dev"
