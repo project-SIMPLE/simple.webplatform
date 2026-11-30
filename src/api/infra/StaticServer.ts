@@ -68,7 +68,7 @@ export class StaticServer {
 				}
 			});
 			// SPA fallback
-			app.get("*", (_req: Request, res: Response) => {
+			app.get("/{*splat}", (_req: Request, res: Response) => {
 				try {
 					res.setHeader("Content-Type", "text/html; charset=utf-8");
 					res.send(Buffer.from(sea.getAsset("dist/index.html")));
@@ -97,10 +97,14 @@ export class StaticServer {
 			}
 			logger.debug(`Serving static files from: ${distPath}`);
 			app.use(express.static(distPath));
-			app.get("*", (_req: Request, res: Response) => res.sendFile(path.join(distPath, "index.html")));
+			// `root` rather than an absolute path: Express 5 ignores any path containing
+			// a dot-directory, so an install under e.g. ~/.local would 404 every route.
+			app.get("/{*splat}", (_req: Request, res: Response) => res.sendFile("index.html", { root: distPath }));
 		}
 
-		app.listen(port, () => {
+		app.listen(port, (err?: Error) => {
+			// Express 5 also routes listen errors (e.g. EADDRINUSE) to this callback.
+			if (err) throw err;
 			logger.info(
 				`=========================================\n\n\tWebplatform started and is accessible\n\t\t     http://localhost:${port}\n\n=========================================`,
 			);
