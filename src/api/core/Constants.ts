@@ -86,6 +86,9 @@ export const GAMA_ERROR_MESSAGES: string[] = [
 export const GAMA_PROBE_EXPR = 'string(paused) + "|" + string(cycle)';
 export const GAMA_PROBE_TIMEOUT_MS = 3000;
 
+// Time GAMA has to answer the WebSocket handshake before the connection is retried
+export const GAMA_HANDSHAKE_TIMEOUT_MS = 10_000;
+
 /**
  * Extract the player id from a `do create_player("...")` / `do remove_player("...")`
  * expression echoed back by Gama Server in its command payloads.

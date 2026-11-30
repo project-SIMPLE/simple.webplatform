@@ -31,6 +31,13 @@ const KEYFRAME_REQUEST_INTERVAL_MS = 2000;
 // of an H.264-only viewer would switch H.264 -> H.265 -> H.264.
 const CODEC_UPGRADE_DELAY_MS = 15_000;
 
+// Viewers only ever send a codec report (~100 bytes). maxPayloadLength limits what the server
+// RECEIVES; it has no effect on the size of the video frames it sends.
+const VIEWER_MAX_PAYLOAD_BYTES = 16 * 1024;
+// Seconds without an answer before a viewer is closed (uWS pings it first). An H.264-only viewer
+// that vanished from the WiFi keeps every stream on H.264 until then.
+const VIEWER_IDLE_TIMEOUT_S = 32;
+
 // Crop (and rotation) isolating a single eye of the headset's stereo feed.
 // Returns undefined for unknown devices: no cropping is applied.
 export function deviceCrop(deviceModel: string, flipWidth: boolean): { crop: string; angle?: number } | undefined {
@@ -81,7 +88,9 @@ export class ScrcpyServer {
 	private readonly activeStreams: Set<string>; // device IPs with a live scrcpy session (used to validate /stream/:id upgrades)
 	private readonly scrcpyClientsByIp: Map<string, ScrcpyClient>; // for triggering config reset on new device socket
 
-	private readonly maxBackpressure: number = 8 * 1024 * 1024; // 8 MB total
+	// Per socket. Past this uWS drops the message and keeps the connection; video stays far below
+	// it, frames being skipped from dropThreshold on.
+	private readonly maxBackpressure: number = 8 * 1024 * 1024;
 	// Video queued past this is skipped instead of sent. About 1 s at the 8 Mbps bitrate: the
 	// former 6 MB let a slow viewer fall about 6 s behind before any frame was dropped.
 	private readonly dropThreshold: number = 1024 * 1024;
@@ -147,11 +156,10 @@ export class ScrcpyServer {
 		});
 
 		this.wsServer.ws("/*", {
-			compression: uWS.SHARED_COMPRESSOR, // Enable compression
-			maxPayloadLength: 1024 * 1024, // 1 MB: Adjust based on expected video bitrate & 6 video streams
-			// When backpressure exceeds this, uWS *drops the connection*
+			compression: uWS.DISABLED, // messages of ~100 bytes: nothing to gain
+			maxPayloadLength: VIEWER_MAX_PAYLOAD_BYTES,
 			maxBackpressure: this.maxBackpressure,
-			idleTimeout: 100, // 100 seconds (<2min) timeout
+			idleTimeout: VIEWER_IDLE_TIMEOUT_S,
 			// Send pings to uphold a stable connection
 			sendPingsAutomatically: true,
 
@@ -159,7 +167,7 @@ export class ScrcpyServer {
 				this.wsClients.add(ws);
 				logger.debug("Control client connected");
 				// Send authoritative list of currently active streams so the client can sync
-				ws.send(JSON.stringify({ type: "stream_list", streamIds: [...this.activeStreams] }), false, false);
+				ws.send(JSON.stringify({ type: "stream_list", streamIds: [...this.activeStreams] }), false);
 			},
 
 			drain: (ws) => {
@@ -223,9 +231,9 @@ export class ScrcpyServer {
 		// Clients open this after receiving a stream_available announcement on the control socket above.
 		this.wsServer.ws<{ streamId: string }>("/stream/:id", {
 			compression: uWS.DISABLED,
-			maxPayloadLength: 256 * 1024,
-			maxBackpressure: this.maxBackpressure, // 8 MB per stream
-			idleTimeout: 100,
+			maxPayloadLength: VIEWER_MAX_PAYLOAD_BYTES,
+			maxBackpressure: this.maxBackpressure,
+			idleTimeout: VIEWER_IDLE_TIMEOUT_S,
 			sendPingsAutomatically: true,
 
 			upgrade: (res, req, context) => {
@@ -757,7 +765,7 @@ export class ScrcpyServer {
                 1 : OK
                 2 : Message dropped — backpressure limit exceeded
              */
-			if (client.send(packetJson, false, true) === 2) {
+			if (client.send(packetJson, false) === 2) {
 				customLogger.warn("Control message dropped, send buffer full");
 			}
 		});

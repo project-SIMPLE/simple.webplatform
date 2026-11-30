@@ -4,6 +4,7 @@ import type { GamaState } from "../../common/types.ts";
 import {
 	extractCreatePlayerId,
 	GAMA_ERROR_MESSAGES,
+	GAMA_HANDSHAKE_TIMEOUT_MS,
 	type GAMA_JSON_LOAD_EXPERIMENT,
 	GAMA_PROBE_EXPR,
 	GAMA_PROBE_TIMEOUT_MS,
@@ -340,7 +341,13 @@ class GamaConnector {
 			// Windows it is IPv6-ONLY (V6ONLY socket default) — ::1 answers, 127.0.0.1
 			// refuses. Node's default family autoselection tries both and connects to
 			// whichever one accepts.
-			this.gama_socket = new WebSocket(`ws://${process.env.GAMA_IP_ADDRESS}:${process.env.GAMA_WS_PORT}`);
+			this.gama_socket = new WebSocket(`ws://${process.env.GAMA_IP_ADDRESS}:${process.env.GAMA_WS_PORT}`, {
+				// No limit by default: a GAMA that accepts the connection but never answers left
+				// the socket CONNECTING for ever, and a socket CONNECTING is never retried.
+				handshakeTimeout: GAMA_HANDSHAKE_TIMEOUT_MS,
+				// Offered by default by `ws`. Small frequent messages, usually on the same machine.
+				perMessageDeflate: false,
+			});
 
 			this.gama_socket.onopen = () => {
 				logger.debug(`Opening connection with GAMA Server`);

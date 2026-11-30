@@ -8,6 +8,13 @@ import type Model from "../simulation/Model.ts";
 
 const logger = getLogger(["monitor", "MonitorServer"]);
 
+// Largest command a monitor may send (uWS default: 16 KiB, then the socket is closed).
+// send_simulation carries a model's whole settings.
+export const MONITOR_MAX_PAYLOAD_BYTES = 1024 * 1024;
+// Data allowed to wait for a slow monitor before uWS drops messages (uWS default: 64 KiB).
+// A dropped state update is not sent again: the page stays stale until the next one.
+export const MONITOR_MAX_BACKPRESSURE_BYTES = 8 * 1024 * 1024;
+
 /**
  * Creates a Websocket Server for handling monitor connections
  */
@@ -42,8 +49,9 @@ export class MonitorServer {
 		});
 
 		this.wsServer.ws<RemoteAddressData>("/*", {
-			// compression: (uWS.SHARED_COMPRESSOR | uWS.SHARED_DECOMPRESSOR), // Enable compression
-			idleTimeout: 30, // 30 seconds timeout
+			maxPayloadLength: MONITOR_MAX_PAYLOAD_BYTES,
+			maxBackpressure: MONITOR_MAX_BACKPRESSURE_BYTES,
+			idleTimeout: 32, // seconds; uWS works in steps of 4 s, and pings the monitor before it expires
 
 			// ws.getRemoteAddressAsText() is empty outside upgrade; capture the address here
 			upgrade: upgradeWithRemoteAddress,
@@ -293,7 +301,7 @@ export class MonitorServer {
 			const serialized = JSON.stringify(message);
 			this.wsClients.forEach((client) => {
 				if (clientWsId === undefined || clientWsId === client) {
-					const r: number = client.send(serialized, false, true); // Force message compression
+					const r: number = client.send(serialized, false); // text; this socket does not negotiate compression
 
 					// Warned once per stall (drain clears it), not once per message. Warnings, not
 					// errors: an error makes the file log write out its whole trace buffer.

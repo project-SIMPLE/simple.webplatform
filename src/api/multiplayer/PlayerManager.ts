@@ -63,6 +63,10 @@ class PlayerManager {
 				// message to it was silently dropped.
 				maxPayloadLength: HEADSET_MAX_PAYLOAD_BYTES,
 				maxBackpressure: HEADSET_MAX_BACKPRESSURE_BYTES,
+				// The uWS default, written down because it should stay above the headsets' own
+				// heartbeat (issue #3 lets a client ask for a slower one): the heartbeat reaps
+				// dead headsets, this only catches sockets that never registered.
+				idleTimeout: 120,
 
 				drain: (ws) => {
 					const player = this.playerList.get(ws.getUserData().ip);
@@ -569,7 +573,7 @@ class PlayerManager {
 
 		let result: number;
 		try {
-			result = jsonPlayer.ws.send(serialized, false, true); // not binary, compress
+			result = jsonPlayer.ws.send(serialized, false); // text; not compressed, see the ws() options
 		} catch (_e) {
 			// Socket closed between the connected-check above and the send (race condition)
 			logger.warn(`WebSocket for ${playerWsId} closed mid-send, marking disconnected`);

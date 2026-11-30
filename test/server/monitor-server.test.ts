@@ -119,6 +119,32 @@ describe("MonitorServer chaos — malformed input", () => {
 		expect(controller.model_manager?.setActiveModelByIndex).not.toHaveBeenCalled();
 	});
 
+	// uWS closes a socket that sends more than maxPayloadLength, 16 KiB by default: send_simulation
+	// carries a model's whole settings, so a large one disconnected the page (code 1006).
+	it("accepts a command larger than 16 KiB without disconnecting the monitor", async () => {
+		client.send({ type: "send_simulation", simulation: { model_index: 0, description: "x".repeat(100_000) } });
+		const reply = await client.waitFor((m) => m.type === "get_simulation_by_index");
+		expect(reply.simulation).toEqual(SETTINGS);
+		expect(client.socket.readyState).toBe(client.socket.OPEN);
+	});
+
+	// With the 64 KiB uWS default, a page that stopped reading for a moment silently lost every
+	// further state update, including the last one: nothing resends it.
+	it("delivers every state update to a monitor that stalls for a moment", async () => {
+		const updates = 1200; // ~6 MB of 5 KB messages: far past 64 KiB, under the new limit
+		let received = 0;
+		client.socket.on("message", (data) => {
+			if (JSON.parse(data.toString()).type === "stall_test") received++;
+		});
+
+		const tcp = (client.socket as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+		tcp.pause(); // the page stops reading
+		for (let i = 0; i < updates; i++) server.sendMessageByWs({ type: "stall_test", pad: "x".repeat(5000) });
+		tcp.resume();
+
+		await vi.waitFor(() => expect(received).toBe(updates), { timeout: 10_000 });
+	});
+
 	// CORRECT behavior: a NaN index must be rejected. JSON serializes NaN → null, and
 	// `null >= 0 && null < len` is true, so the handler currently selects model 0
 	// instead. This test is intentionally RED until the bounds check requires an
