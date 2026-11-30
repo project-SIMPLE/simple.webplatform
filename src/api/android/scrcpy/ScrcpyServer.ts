@@ -7,6 +7,7 @@ import { BIN, VERSION } from "@yume-chan/fetch-scrcpy-server";
 import { DefaultServerPath, type ScrcpyVideoStreamPacket } from "@yume-chan/scrcpy";
 import { ReadableStream, WritableStream } from "@yume-chan/stream-extra";
 import { encodeVideoFrame } from "../../../common/videoFrame.ts";
+import { VIEWER_IDLE_TIMEOUT_S } from "../../core/Constants.ts";
 import { resolveToolkitAsset } from "../../infra/ToolkitAssets.ts";
 import type { AdbManager } from "../adb/AdbManager.ts";
 import { isInvertedAspectRatio } from "./aspect.ts";
@@ -34,9 +35,6 @@ const CODEC_UPGRADE_DELAY_MS = 15_000;
 // Viewers only ever send a codec report (~100 bytes). maxPayloadLength limits what the server
 // RECEIVES; it has no effect on the size of the video frames it sends.
 const VIEWER_MAX_PAYLOAD_BYTES = 16 * 1024;
-// Seconds without an answer before a viewer is closed (uWS pings it first). An H.264-only viewer
-// that vanished from the WiFi keeps every stream on H.264 until then.
-const VIEWER_IDLE_TIMEOUT_S = 32;
 
 // Crop (and rotation) isolating a single eye of the headset's stereo feed.
 // Returns undefined for unknown devices: no cropping is applied.
