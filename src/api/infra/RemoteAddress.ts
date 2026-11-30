@@ -44,7 +44,7 @@ let unknownPeerCounter = 0;
  * Resolves the peer address of an HTTP request about to be upgraded.
  *
  * `ws.getRemoteAddressAsText()` returns an empty string inside the `open`,
- * `message` and `close` handlers (observed with uWebSockets.js v20.67.0), so
+ * `message` and `close` handlers (observed with uWebSockets.js v20.67.0 and v20.72.0), so
  * the address must be read from the HttpResponse during `upgrade`. If even
  * that comes back empty, a unique placeholder is returned: an empty key would
  * merge every client into one entry, which is worse than losing
