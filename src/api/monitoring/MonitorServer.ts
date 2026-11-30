@@ -58,7 +58,11 @@ export class MonitorServer {
 
 			drain: (ws) => {
 				this.backpressured.delete(ws);
-				if (this.dropping.delete(ws)) logger.info(`Monitor ${ws.getUserData().ip} caught up`);
+				if (this.dropping.delete(ws)) {
+					logger.info(`Monitor ${ws.getUserData().ip} caught up`);
+					// The last state it missed would otherwise only come with the next change
+					this.sendMonitorGamaState(ws);
+				}
 			},
 
 			open: (ws) => {
@@ -249,9 +253,9 @@ export class MonitorServer {
 	}
 
 	/**
-	 * Sends the json_state to the monitor
+	 * Sends the json_state to every monitor, or only to the given one
 	 */
-	sendMonitorGamaState(): void {
+	sendMonitorGamaState(client?: uWS.WebSocket<RemoteAddressData>): void {
 		if (ENV_GAMALESS) {
 			const messageToSend = {
 				type: "json_state",
@@ -259,7 +263,7 @@ export class MonitorServer {
 				player: this.controller.player_manager.getArrayPlayerList(),
 			};
 			logger.trace("Sending monitor gama state (GAMALESS):\n{messageToSend}", { messageToSend });
-			this.sendMessageByWs(messageToSend);
+			this.sendMessageByWs(messageToSend, client);
 			return;
 		}
 
@@ -273,7 +277,7 @@ export class MonitorServer {
 			logger.trace("Sending monitor gama state:\n{messageToSend}", {
 				messageToSend,
 			});
-			this.sendMessageByWs(messageToSend);
+			this.sendMessageByWs(messageToSend, client);
 		}
 	}
 

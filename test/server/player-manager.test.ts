@@ -129,6 +129,41 @@ describe("PlayerManager over a real WebSocket", () => {
 		expect(pm.getArrayPlayerList().slow?.ping_interval).toBe(1234);
 	});
 
+	// The Unity template sends every connection field as a string.
+	it("accepts the heartbeat as a string, as Unity sends it", async () => {
+		client.send({ type: "connection", id: "unity", heartbeat: "1500" });
+		await client.waitFor((m) => m.type === "json_state" && m.id_player === "unity");
+		expect(pm.getArrayPlayerList().unity?.ping_interval).toBe(1500);
+	});
+
+	// setInterval turns an invalid delay, or one past 2^31 - 1 ms, into 1 ms: the headset was
+	// flooded with pings and dropped as dead on the second one.
+	it.each([
+		["too short", 1, 100],
+		["negative", -5, 5000],
+		["zero", 0, 5000],
+		["not a number", "abc", 5000],
+		["an object", {}, 5000],
+		["null", null, 5000],
+		["past what setInterval accepts", 3_000_000_000, 2_147_483_647],
+		["infinite", "Infinity", 5000],
+	])("keeps a safe heartbeat when the requested one is %s", async (_name, heartbeat, expected) => {
+		client.send({ type: "connection", id: "odd", heartbeat });
+		await client.waitFor((m) => m.type === "json_state" && m.id_player === "odd");
+		expect(pm.getArrayPlayerList().odd?.ping_interval).toBe(expected);
+
+		// The timer itself, not only the stored value: 1 ms would give hundreds of pings
+		let pings = 0;
+		client.socket.on("message", (data) => {
+			if (JSON.parse(data.toString()).type !== "ping") return;
+			pings++;
+			client.send({ type: "pong", id: "odd" });
+		});
+		await new Promise((resolve) => setTimeout(resolve, 350));
+		expect(pings).toBeLessThanOrEqual(4);
+		expect(client.socket.readyState).toBe(client.socket.OPEN);
+	});
+
 	it("falls back to the 5s default when no heartbeat is provided (issue #3)", async () => {
 		client.send({ type: "connection", id: "default" });
 		await client.waitFor((m) => m.type === "json_state" && m.id_player === "default");

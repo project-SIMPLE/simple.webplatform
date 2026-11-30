@@ -37,7 +37,7 @@ export interface JsonPlayer {
 	id: string;
 	type: string;
 	expr?: string;
-	heartbeat?: number;
+	heartbeat?: number | string; // the Unity template sends every field as a string
 }
 
 // Internal message exchange ==============================================
@@ -88,6 +88,12 @@ export const GAMA_PROBE_TIMEOUT_MS = 3000;
 
 // Time GAMA has to answer the WebSocket handshake before the connection is retried
 export const GAMA_HANDSHAKE_TIMEOUT_MS = 10_000;
+// Wait before connecting to GAMA again, after a failed attempt or a lost connection
+export const GAMA_RECONNECT_DELAY_MS = 5000;
+
+// Seconds without an answer before a video viewer is closed (uWS pings it first). An H.264-only
+// viewer that vanished from the WiFi keeps every stream on H.264 until then.
+export const VIEWER_IDLE_TIMEOUT_S = 32;
 
 /**
  * Extract the player id from a `do create_player("...")` / `do remove_player("...")`

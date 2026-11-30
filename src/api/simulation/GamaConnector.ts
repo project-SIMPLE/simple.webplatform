@@ -8,6 +8,7 @@ import {
 	type GAMA_JSON_LOAD_EXPERIMENT,
 	GAMA_PROBE_EXPR,
 	GAMA_PROBE_TIMEOUT_MS,
+	GAMA_RECONNECT_DELAY_MS,
 	type JsonPlayerAsk,
 } from "../core/Constants.ts";
 import type Controller from "../core/Controller.ts";
@@ -63,6 +64,10 @@ class GamaConnector {
 	private readonly rejectedForeignExpIds = new Set<string>();
 	// exp_id -> last SimulationStatus content, cached while probing / loading
 	private readonly lastForeignStatus = new Map<string, string>();
+
+	// Pending reconnection (one at a time), and whether close() ended this connector for good
+	private reconnectTimer: NodeJS.Timeout | null = null;
+	private closed = false;
 
 	/**
 	 * Constructor of the websocket client
@@ -341,15 +346,16 @@ class GamaConnector {
 			// Windows it is IPv6-ONLY (V6ONLY socket default) — ::1 answers, 127.0.0.1
 			// refuses. Node's default family autoselection tries both and connects to
 			// whichever one accepts.
-			this.gama_socket = new WebSocket(`ws://${process.env.GAMA_IP_ADDRESS}:${process.env.GAMA_WS_PORT}`, {
+			const socket = new WebSocket(`ws://${process.env.GAMA_IP_ADDRESS}:${process.env.GAMA_WS_PORT}`, {
 				// No limit by default: a GAMA that accepts the connection but never answers left
 				// the socket CONNECTING for ever, and a socket CONNECTING is never retried.
 				handshakeTimeout: GAMA_HANDSHAKE_TIMEOUT_MS,
 				// Offered by default by `ws`. Small frequent messages, usually on the same machine.
 				perMessageDeflate: false,
 			});
+			this.gama_socket = socket;
 
-			this.gama_socket.onopen = () => {
+			socket.onopen = () => {
 				logger.debug(`Opening connection with GAMA Server`);
 
 				this.resetExperimentTracking();
@@ -357,7 +363,7 @@ class GamaConnector {
 				this.setGamaExperimentState("NONE");
 			};
 
-			this.gama_socket.onmessage = (event: WebSocket.MessageEvent) => {
+			socket.onmessage = (event: WebSocket.MessageEvent) => {
 				try {
 					const message = JSON.parse(event.data as string);
 					const type = message.type;
@@ -534,7 +540,10 @@ class GamaConnector {
 				}
 			};
 
-			this.gama_socket.onclose = (event) => {
+			socket.onclose = (event) => {
+				// Late close of a socket already replaced: the current connection is unaffected
+				if (this.gama_socket !== socket) return;
+
 				this.resetExperimentTracking();
 				this.setGamaConnection(false);
 				this.setGamaExperimentState("NONE");
@@ -544,13 +553,17 @@ class GamaConnector {
 				this.controller.player_manager.disableAllPlayerInGame();
 				this.controller.notifyMonitor();
 
-				if (event.wasClean) {
-					logger.info("Connection with Gama Server closed cleanly, not reconnecting");
-					this.gama_socket = null;
-				}
+				if (event.wasClean) this.gama_socket = null;
+
+				// A GAMA that stops or crashes ends the connection without a close frame: `ws` then
+				// emits only `close`, never `error`, so the reconnection must be scheduled here too.
+				if (!this.closed) logger.info(`Connection with Gama Server lost (code ${event.code})`);
+				this.scheduleReconnect();
 			};
 
-			this.gama_socket.onerror = (error) => {
+			socket.onerror = (error) => {
+				if (this.gama_socket !== socket) return;
+
 				if (error.error.code === "ECONNREFUSED") {
 					logger.trace(`Show full stack for Error CONNREFUSED {error}`, { error });
 					logger.error(
@@ -560,9 +573,7 @@ class GamaConnector {
 					logger.error(`An error happened within the Gama Server WebSocket\n{error}`, { error });
 				}
 				this.setGamaConnection(false);
-
-				logger.warn("Reconnecting in 5s...");
-				setTimeout(() => this.connectGama(), 5000);
+				this.scheduleReconnect();
 			};
 		} catch (error) {
 			// in case the Websocket instantiation fails for some rare reason
@@ -574,12 +585,21 @@ class GamaConnector {
 			this.setGamaExperimentState("NONE");
 			this.controller.player_manager.disableAllPlayerInGame();
 			this.controller.notifyMonitor();
-
-			logger.warn("Reconnecting in 5s...");
-			setTimeout(() => this.connectGama(), 5000);
+			this.scheduleReconnect();
 		} finally {
 			this.setGamaLoading(false);
 		}
+	}
+
+	/** Tries to connect to GAMA again after a delay, once, unless this connector was closed. */
+	private scheduleReconnect(): void {
+		if (this.closed || this.reconnectTimer !== null) return;
+
+		logger.warn(`Reconnecting in ${GAMA_RECONNECT_DELAY_MS / 1000}s...`);
+		this.reconnectTimer = setTimeout(() => {
+			this.reconnectTimer = null;
+			this.connectGama();
+		}, GAMA_RECONNECT_DELAY_MS);
 	}
 
 	/**
@@ -820,6 +840,9 @@ class GamaConnector {
 	}
 
 	close() {
+		this.closed = true;
+		if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
+		this.reconnectTimer = null;
 		if (this.gama_socket !== null) this.gama_socket.close();
 	}
 }

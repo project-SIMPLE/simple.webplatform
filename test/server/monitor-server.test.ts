@@ -145,6 +145,53 @@ describe("MonitorServer chaos — malformed input", () => {
 		await vi.waitFor(() => expect(received).toBe(updates), { timeout: 10_000 });
 	});
 
+	// Past maxBackpressure uWS drops messages. The last state a page missed was never sent again,
+	// so a page that recovered kept showing an old experiment state.
+	it("sends the current state to a monitor that recovers after losing updates", async () => {
+		const gama = { connected: true, experiment_state: "NONE" };
+		Object.assign(controller.gama_connector as object, { getJsonGama: () => gama });
+		const tcp = (client.socket as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+		const internals = server as unknown as { dropping: Set<unknown> };
+
+		tcp.pause(); // the page stops reading
+		const pad = "x".repeat(64 * 1024);
+		for (let i = 0; i < 400 && internals.dropping.size === 0; i++) server.sendMessageByWs({ type: "stall_test", pad });
+		expect(internals.dropping.size).toBe(1);
+
+		gama.experiment_state = "RUNNING";
+		server.sendMonitorGamaState(); // dropped: the page never sees it
+		tcp.resume();
+
+		const state = await client.waitFor((m) => m.type === "json_state" && m.gama.experiment_state === "RUNNING", 5000);
+		expect(state.gama.experiment_state).toBe("RUNNING");
+		expect(internals.dropping.size).toBe(0);
+	});
+
+	it("does not send the recovery state to the other monitors", async () => {
+		const other = openClient(client.socket.url);
+		await other.waitOpen();
+		await other.waitFor((m) => m.type === "json_settings"); // greeting received
+		const tcp = (client.socket as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+		const internals = server as unknown as { dropping: Set<unknown>; wsClients: Set<never> };
+		const stalled = [...internals.wsClients][0]; // the first monitor connected
+		let states = 0;
+		other.socket.on("message", (data) => {
+			if (JSON.parse(data.toString()).type === "json_state") states++;
+		});
+
+		tcp.pause();
+		const pad = "x".repeat(64 * 1024);
+		for (let i = 0; i < 400 && internals.dropping.size === 0; i++)
+			server.sendMessageByWs({ type: "stall_test", pad }, stalled);
+		expect(internals.dropping.size).toBe(1);
+		tcp.resume();
+
+		await vi.waitFor(() => expect(internals.dropping.size).toBe(0), { timeout: 5000 });
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		expect(states).toBe(0);
+		await other.close();
+	});
+
 	// CORRECT behavior: a NaN index must be rejected. JSON serializes NaN → null, and
 	// `null >= 0 && null < len` is true, so the handler currently selects model 0
 	// instead. This test is intentionally RED until the bounds check requires an

@@ -14,6 +14,19 @@ const logger: Logger = getLogger(["multi", "PlayerManager"]);
 export const HEADSET_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024;
 // Data allowed to wait for a slow headset before uWS drops messages (uWS default: 64 KiB)
 export const HEADSET_MAX_BACKPRESSURE_BYTES = 8 * 1024 * 1024;
+// Ping interval of a headset that doesn't ask for one, and bounds for those that do (issue #3).
+// Past MAX, setInterval silently uses 1 ms.
+const DEFAULT_HEARTBEAT_MS = 5000;
+const MIN_HEARTBEAT_MS = 100;
+const MAX_HEARTBEAT_MS = 2 ** 31 - 1;
+
+/** Ping interval for a requested heartbeat. The Unity template sends it as a string. */
+function heartbeatInterval(requested: unknown): number {
+	const ms = typeof requested === "string" || typeof requested === "number" ? Number(requested) : Number.NaN;
+	if (!Number.isFinite(ms) || ms <= 0) return DEFAULT_HEARTBEAT_MS;
+	return Math.min(Math.max(ms, MIN_HEARTBEAT_MS), MAX_HEARTBEAT_MS);
+}
+
 // A recurring problem is logged at most once in this window
 const REPEATED_LOG_INTERVAL_MS = 10_000;
 
@@ -138,11 +151,12 @@ class PlayerManager {
 							if (!this.playerList.has(playerIP)) {
 								logger.info(`New connection of the player of id ${jsonPlayer.id}`);
 								// Create new player in the list
+								const pingInterval = heartbeatInterval(jsonPlayer.heartbeat);
 
 								this.playerList.set(playerIP, {
 									id: jsonPlayer.id,
 									ws: ws,
-									ping_interval: jsonPlayer.heartbeat || 5000,
+									ping_interval: pingInterval,
 									is_alive: true,
 									connected: false,
 									in_game: false,
@@ -152,10 +166,7 @@ class PlayerManager {
 								this.addPlayerConnection(playerIP, true);
 
 								// Trigger heartbeat
-								this.playerList.get(playerIP)!.timeout = setInterval(
-									() => this.sendHeartbeat(playerIP),
-									jsonPlayer.heartbeat || 5000,
-								);
+								this.playerList.get(playerIP)!.timeout = setInterval(() => this.sendHeartbeat(playerIP), pingInterval);
 
 								this.notifyPlayerChange(playerIP);
 								this.controller.notifyMonitor();
