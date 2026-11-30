@@ -5,6 +5,7 @@ import type { PlayerState } from "../../common/types.ts";
 import type { JsonOutput, JsonPlayer, JsonPlayerAsk, Player } from "../core/Constants.ts";
 import type Controller from "../core/Controller.ts";
 import { ENV_AGGRESSIVE_DISCONNECT, ENV_EXTRA_VERBOSE } from "../index.ts";
+import { parseJsonObject } from "../infra/JsonMessage.ts";
 import { type RemoteAddressData, upgradeWithRemoteAddress } from "../infra/RemoteAddress.ts";
 
 // Override the log function
@@ -130,15 +131,18 @@ class PlayerManager {
 
 				message: (ws, message) => {
 					const playerIP = ws.getUserData().ip;
-					const jsonPlayer: JsonPlayer = JSON.parse(Buffer.from(message).toString());
+					const jsonPlayer = parseJsonObject<JsonPlayer>(message);
+					if (!jsonPlayer) {
+						this.warnRepeated(`malformed ${playerIP}`, `Ignoring a malformed message from ${playerIP}`);
+						return;
+					}
 
 					// Alive as received any message
 					if (this.playerList.has(playerIP)) this.playerList.get(playerIP)!.is_alive = true;
 
 					switch (jsonPlayer.type) {
 						case "pong":
-							this.playerList.get(playerIP)!.is_alive = true;
-							break;
+							break; // any message marks the headset alive, above
 
 						case "ping":
 							this.sendMessageByWs(playerIP, {

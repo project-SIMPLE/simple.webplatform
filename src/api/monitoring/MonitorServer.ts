@@ -3,6 +3,7 @@ import { getLogger } from "@logtape/logtape";
 import type { JsonMonitor } from "../core/Constants.ts";
 import type { Controller } from "../core/Controller.ts";
 import { ENV_GAMALESS } from "../index.ts";
+import { parseJsonObject } from "../infra/JsonMessage.ts";
 import { type RemoteAddressData, upgradeWithRemoteAddress } from "../infra/RemoteAddress.ts";
 import type Model from "../simulation/Model.ts";
 
@@ -72,7 +73,11 @@ export class MonitorServer {
 				this.sendMonitorJsonSettings();
 			},
 			message: (ws, message) => {
-				const jsonMonitor: JsonMonitor = JSON.parse(Buffer.from(message).toString());
+				const jsonMonitor = parseJsonObject<JsonMonitor>(message);
+				if (!jsonMonitor) {
+					logger.warn(`Ignoring a malformed message from the monitor ${ws.getUserData().ip}`);
+					return;
+				}
 				const type = jsonMonitor.type;
 				logger.trace("Received message on monitor server : {jsonMonitor}", { jsonMonitor });
 
@@ -144,12 +149,7 @@ export class MonitorServer {
 						// Number.isInteger rejects null (JSON's NaN) and non-integers — `null >= 0`
 						// would otherwise pass the bounds check and select model 0. The `!== undefined`
 						// keeps the type narrowed to number for the comparisons below.
-						if (
-							index !== undefined &&
-							Number.isInteger(index) &&
-							index >= 0 &&
-							index < this.controller.model_manager?.getModelList().length
-						) {
+						if (index !== undefined && this.isModelIndex(index)) {
 							// Retrieve the simulation based on the index
 							this.controller.model_manager?.setActiveModelByIndex(index);
 							logger.debug("set active model to {modelName}", {
@@ -182,9 +182,14 @@ export class MonitorServer {
 							logger.debug("[send_simulation] model_manager unavailable in GAMALESS mode");
 							break;
 						}
-						const simulationFromStream = JSON.parse(Buffer.from(message).toString());
+						const { simulation } = jsonMonitor as { simulation?: { model_index?: unknown } | null };
+						const modelIndex = simulation?.model_index;
+						if (!this.isModelIndex(modelIndex)) {
+							logger.error(`Invalid simulation received, or index out of bounds. [Index: ${modelIndex}]`);
+							break;
+						}
 
-						this.controller.model_manager?.setActiveModelByIndex(simulationFromStream.simulation.model_index);
+						this.controller.model_manager?.setActiveModelByIndex(modelIndex);
 						const selectedSimulation: Model = this.controller.model_manager?.getActiveModel();
 						logger.debug("Selected simulation sent to gama: {json}", { json: selectedSimulation.getJsonSettings() });
 						this.sendMessageByWs(
@@ -250,6 +255,16 @@ export class MonitorServer {
 				}
 			},
 		});
+	}
+
+	/** Whether a value received from a monitor is the index of a loaded model. */
+	private isModelIndex(index: unknown): index is number {
+		return (
+			typeof index === "number" &&
+			Number.isInteger(index) &&
+			index >= 0 &&
+			index < (this.controller.model_manager?.getModelList().length ?? 0)
+		);
 	}
 
 	/**

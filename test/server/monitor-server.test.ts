@@ -85,9 +85,7 @@ describe("MonitorServer over a real WebSocket", () => {
 	});
 });
 
-// Adversarial inputs. The non-JSON-frame fragility (unguarded JSON.parse in the
-// message handler) is documented in test/chaos-findings.md, not run here (it
-// surfaces as uncaughtException and would fail the run).
+// Adversarial inputs.
 describe("MonitorServer chaos — malformed input", () => {
 	let server: MonitorServer;
 	let controller: Controller;
@@ -105,6 +103,31 @@ describe("MonitorServer chaos — malformed input", () => {
 	afterEach(async () => {
 		await client.close();
 		server.close();
+	});
+
+	// uWS lets a handler's exception through as an uncaughtException: one such message stopped
+	// the whole server.
+	it.each([
+		["text that is not JSON", "not json"],
+		["truncated JSON", '{"type":"launch_exp'],
+		["an empty message", ""],
+		["null", "null"],
+		["a number", "5"],
+		["an array", "[]"],
+		["send_simulation without a simulation", '{"type":"send_simulation"}'],
+		["send_simulation with a null simulation", '{"type":"send_simulation","simulation":null}'],
+	])("survives %s and keeps routing", async (_name, payload) => {
+		client.socket.send(payload);
+		client.send({ type: "launch_experiment" });
+		await vi.waitFor(() => expect(controller.launchExperiment).toHaveBeenCalledTimes(1));
+	});
+
+	// An out-of-range index left no active model, and getActiveModel() then answers the first one.
+	it.each([-1, 9999, null, "0", 0.5])("ignores send_simulation with a bad model_index (%s)", async (model_index) => {
+		client.send({ type: "send_simulation", simulation: { model_index } });
+		client.send({ type: "launch_experiment" }); // sentinel proving the message was processed
+		await vi.waitFor(() => expect(controller.launchExperiment).toHaveBeenCalled());
+		expect(controller.model_manager?.setActiveModelByIndex).not.toHaveBeenCalled();
 	});
 
 	it("ignores an unknown command type and keeps routing valid ones", async () => {

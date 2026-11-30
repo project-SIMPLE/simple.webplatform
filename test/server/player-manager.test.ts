@@ -171,10 +171,7 @@ describe("PlayerManager over a real WebSocket", () => {
 	});
 });
 
-// Adversarial inputs + wrong-order lifecycle. NB: the three genuinely-crashing
-// inputs (non-JSON frame → unguarded JSON.parse; "pong" from an unregistered IP →
-// unguarded map access) are documented in test/chaos-findings.md rather than run
-// here — they surface as uncaughtException and would fail the whole run.
+// Adversarial inputs + wrong-order lifecycle.
 describe("PlayerManager chaos — malformed & lifecycle", () => {
 	let pm: PlayerManager;
 	let controller: Controller;
@@ -198,6 +195,26 @@ describe("PlayerManager chaos — malformed & lifecycle", () => {
 		for (const c of clients) await c.close();
 		clients.length = 0;
 		pm.close();
+	});
+
+	// uWS lets a handler's exception through as an uncaughtException: one such message, from any
+	// device on the network, stopped the whole server.
+	it.each([
+		["text that is not JSON", "not json"],
+		["truncated JSON", '{"type":"ask"'],
+		["an empty message", ""],
+		["null", "null"],
+		["a number", "5"],
+		["an array", "[]"],
+		["a pong from a headset that never registered", '{"type":"pong"}'],
+		["bytes that are not text", Buffer.from([0xff, 0xfe, 0x00])],
+	])("survives %s and keeps serving", async (_name, payload) => {
+		const c = connect();
+		await c.waitOpen();
+		c.socket.send(payload);
+		c.send({ type: "connection", id: "after" });
+		const state = await c.waitFor((m) => m.type === "json_state" && m.id_player === "after");
+		expect(state.connected).toBe(true);
 	});
 
 	it("ignores an unknown message type and keeps serving", async () => {
