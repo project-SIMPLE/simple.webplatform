@@ -1,7 +1,9 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { StaticServer } from "../../src/api/infra/StaticServer.ts";
 import { freePort } from "../setup/free-port.ts";
 
@@ -118,5 +120,67 @@ describe("StaticServer HTTP behaviour (filesystem mode)", () => {
 		// Either normalised away by the router or answered by the SPA fallback —
 		// what matters is that the repository's package.json is never served.
 		expect(await res.text()).not.toContain("simple.webplatform");
+	});
+});
+
+// Express 5 changes that fail silently, so each runs StaticServer in its own process, from a copy
+// of the module next to its own dist (the dist folder is resolved from the module's location).
+describe("StaticServer start-up (own process)", () => {
+	const REPO_TEST_DIR = fileURLToPath(new URL("..", import.meta.url));
+	let dir: string;
+
+	// Inside the repository, so the copy finds node_modules
+	function plant(prefix: string) {
+		dir = fs.mkdtempSync(path.join(REPO_TEST_DIR, prefix));
+		fs.copyFileSync(path.join(INFRA_DIR, "StaticServer.ts"), path.join(dir, "StaticServer.ts"));
+		fs.mkdirSync(path.join(dir, "dist"));
+		fs.writeFileSync(path.join(dir, "dist", "index.html"), INDEX_HTML);
+		fs.writeFileSync(
+			path.join(dir, "main.ts"),
+			'import { StaticServer } from "./StaticServer.ts";\nnew StaticServer();\n',
+		);
+	}
+
+	function start(port: number) {
+		return spawn(process.execPath, ["--import", "tsx", path.join(dir, "main.ts")], {
+			cwd: path.dirname(REPO_TEST_DIR),
+			env: { ...process.env, WEB_APPLICATION_PORT: String(port) },
+		});
+	}
+
+	afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+	// sendFile() with an absolute path ignores any path that has a dot-directory in it: every
+	// route of an install under e.g. ~/.local answered 404.
+	it("serves the app from a folder inside a dot-directory", async () => {
+		plant(".static-server-");
+		const port = await freePort();
+		const server = start(port);
+		try {
+			const res = await get(`http://127.0.0.1:${port}/simulationManager`, 100);
+			expect(res.status).toBe(200);
+			expect(await res.text()).toBe(INDEX_HTML);
+		} finally {
+			server.kill();
+			await new Promise((resolve) => server.once("exit", resolve)); // releases the folder on Windows
+		}
+	});
+
+	// Listen errors go to the listen callback: the server announced it had started and kept running.
+	it("stops with EADDRINUSE when its port is taken", async () => {
+		plant("static-server-");
+		const taken = net.createServer();
+		await new Promise<void>((resolve) => taken.listen(0, resolve));
+		const server = start((taken.address() as net.AddressInfo).port);
+		let output = "";
+		for (const stream of [server.stdout, server.stderr]) stream.on("data", (chunk) => (output += chunk));
+		try {
+			const code = await new Promise((resolve) => server.once("exit", resolve));
+			expect(code).toBe(1);
+			expect(output).toContain("EADDRINUSE");
+		} finally {
+			server.kill();
+			taken.close();
+		}
 	});
 });
