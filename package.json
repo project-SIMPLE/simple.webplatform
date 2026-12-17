@@ -1,7 +1,7 @@
 {
   "name": "simple.webplatform",
   "private": true,
-  "version": "4.0.0",
+  "version": "5.0.0",
   "type": "module",
   "scripts": {
     "start": "concurrently \"npx tsx src/api/index.ts\" \"vite\"",
